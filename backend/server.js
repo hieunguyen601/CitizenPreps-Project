@@ -1,20 +1,177 @@
-import express from 'express';
-import cors from 'cors';
-import bcrypt from 'bcrypt';
-import dotenv from 'dotenv';
-import pool from './db.js';
+import express from "express";
+import cors from "cors";
+import bcrypt from "bcrypt";
+import dotenv from "dotenv";
+import pool from "./db.js";
 
-dotenv.config()
+dotenv.config();
 
 const app = express();
 const port = process.env.PORT || 5000;
 app.use(cors());
 app.use(express.json());
 
-app.get("/api/health", (req,res) => {
-    res.send("Testing server...")
-})
+app.get("/api/languages", async (req, res) => {
+  try {
+    const result = await pool.query(
+      `select code, name, native_name
+        from languages
+        where is_active = TRUE
+        order by (code = 'vi') desc, name asc;`,
+    );
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      message: "Server error",
+    });
+  }
+});
+
+app.get("/api/testVersion", async (req, res) => {
+  try {
+    const result = await pool.query(`
+        select name, total_questions, exam_questions, passing_score
+        from test_versions
+        where is_active = True
+        order by id asc;
+        `);
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      message: "Server error",
+    });
+  }
+});
+
+app.get("/api/categories", async (req, res) => {
+  try {
+    const result = await pool.query(
+      `select id, name, slug
+        from categories
+        order by id asc;
+        `,
+    );
+
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      message: "Server error",
+    });
+  }
+});
+
+app.get("/api/questions", async (req, res) => {
+  try {
+    const lang = req.query.lang || "vi";
+
+    if (!["en", "vi", "es"].includes(lang)) {
+      return res.status(400).json({
+        message: "Unsupported language",
+      });
+    }
+    const result = await pool.query(
+      `
+        select q.id, q.question_number, q.category_id,
+        q.test_version_id, en.question_text as question_en,
+        qt.question_text as question_translated
+        
+        from questions q
+        join question_translations en
+            on q.id = en.question_id
+            and en.language_code = 'en'
+        left join question_translations qt
+            on q.id = qt.question_id
+            and qt.language_code = $1
+        where q.is_active = TRUE
+        order by q.question_number asc;
+        `,
+      [lang],
+    );
+
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      message: "Server error",
+    });
+  }
+});
+
+app.get("/api/questions/:id", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const lang = req.query.lang || "vi";
+
+    if (!Number.isInteger(id) || id <= 0 || id > 2147483647) {
+      return res.status(400).json({
+        message: "Invalid question ID",
+      });
+    }
+
+    if (!["en", "vi", "es"].includes(lang)) {
+      return res.status(400).json({
+        message: "Unsupported language",
+      });
+    }
+
+    const questions = await pool.query(
+      `
+        select q.id, q.question_number, q.category_id,
+        q.test_version_id, en.question_text as question_en,
+        qt.question_text as question_translated
+        
+        from questions q
+        join question_translations en
+            on q.id = en.question_id
+            and en.language_code = 'en'
+        left join question_translations qt
+            on q.id = qt.question_id
+            and qt.language_code = $1
+        where q.is_active = TRUE and q.id = $2;
+        `,
+      [lang, id],
+    );
+
+    if (questions.rows.length === 0) {
+      return res.status(404).json({
+        message: "Question not found",
+      });
+    }
+
+    const answers = await pool.query(
+      `
+        select a.id, a.question_id, a.display_order,
+        en.answer_text as answer_en,
+        at.answer_text as answer_translated
+        
+        from answers a
+        join answer_translations en
+            on a.id = en.answer_id
+            and en.language_code = 'en'
+        left join answer_translations at
+            on a.id = at.answer_id
+            and at.language_code = $1
+        where a.is_active = True and a.question_id = $2
+        order by a.display_order asc;
+        `,
+      [lang, id],
+    );
+
+    res.status(200).json({
+      ...questions.rows[0],
+      answers: answers.rows,
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      message: "Server error",
+    });
+  }
+});
 
 app.listen(port, () => {
-    console.log("Server running on port", port);
-})
+  console.log("Server running on port", port);
+});

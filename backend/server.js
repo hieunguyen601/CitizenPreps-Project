@@ -172,6 +172,102 @@ app.get("/api/questions/:id", async (req, res) => {
   }
 });
 
+app.post("/api/auth/signup", async (req, res) => {
+  try {
+    const {
+      first_name,
+      last_name,
+      username,
+      password,
+      preferred_language = "vi",
+    } = req.body;
+
+    if (!first_name || !last_name || !username || !password) {
+      return res.status(400).json({
+        message: "All required field must be provided",
+      });
+    }
+
+    if (
+      typeof username !== "string" ||
+      !/^[a-zA-Z0-9_]{3,30}$/.test(username)
+    ) {
+      return res.status(400).json({
+        message: "Invalid username format",
+      });
+    }
+
+    const normalizedUsername = username.toLowerCase();
+
+    if (typeof password !== "string" || password.length < 8) {
+      return res.status(400).json({
+        message: "Password must be at least 8 characters",
+      });
+    }
+
+    if (Buffer.byteLength(password, "utf8") > 72) {
+      return res.status(400).json({
+        message: "Password must not exceed 72 bytes",
+      });
+    }
+
+    if (!["en", "vi", "es"].includes(preferred_language)) {
+      return res.status(400).json({
+        message: "Unsupported language",
+      });
+    }
+
+    const existingUser = await pool.query(
+      `
+      select id from users
+      where username = $1
+      `,
+      [normalizedUsername],
+    );
+
+    if (existingUser.rows.length > 0) {
+      return res.status(409).json({
+        message: "The user is already registered",
+      });
+    }
+
+    const saltRounds = 12;
+
+    const hashed_password = await bcrypt.hash(password, saltRounds);
+
+    const result = await pool.query(
+      `
+        insert into users (first_name, last_name, username, password_hash, preferred_language)
+        values ($1, $2, $3, $4, $5)
+        returning id, first_name, last_name,
+          username, preferred_language, created_at;
+        `,
+      [
+        first_name,
+        last_name,
+        normalizedUsername,
+        hashed_password,
+        preferred_language,
+      ],
+    );
+
+    res.status(201).json({
+      message: "Account is signed up successfully",
+      data: result.rows[0],
+    });
+  } catch (error) {
+    if (error.code == "23505") {
+      return res.status(409).json({
+        message: "Username is already registered",
+      });
+    }
+    console.error(error);
+    res.status(500).json({
+      message: "Server error",
+    });
+  }
+});
+
 app.listen(port, () => {
   console.log("Server running on port", port);
 });

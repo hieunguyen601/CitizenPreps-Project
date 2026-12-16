@@ -3,6 +3,7 @@ import cors from "cors";
 import bcrypt from "bcrypt";
 import dotenv from "dotenv";
 import pool from "./db.js";
+import jwt from "jsonwebtoken";
 
 dotenv.config();
 
@@ -261,6 +262,75 @@ app.post("/api/auth/signup", async (req, res) => {
         message: "Username is already registered",
       });
     }
+    console.error(error);
+    res.status(500).json({
+      message: "Server error",
+    });
+  }
+});
+
+app.post("/api/auth/signin", async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    if (
+      typeof username !== "string" ||
+      typeof password !== "string" ||
+      !username.trim() ||
+      !password
+    ) {
+      return res.status(400).json({
+        message: "Username and password are required",
+      });
+    }
+
+    if (Buffer.byteLength(password, "utf-8") > 72) {
+      return res.status(400).json({
+        message: "Invalid password length",
+      });
+    }
+
+    const normalizeUsername = username.toLowerCase();
+    const result = await pool.query(
+      `
+      select id, first_name, last_name, username, password_hash, preferred_language from users where username = $1
+      `,
+      [normalizeUsername],
+    );
+    const user = result.rows[0];
+
+    if (!user) {
+      return res.status(401).json({
+        message: "Username or password is incorrect. Please try again!",
+      });
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password_hash);
+    if (!isMatch) {
+      return res.status(401).json({
+        message: "Username or password is incorrect. Please try again!",
+      });
+    }
+
+    const token = jwt.sign(
+      {
+        id: user.id,
+      },
+      process.env.SECRET_KEY,
+      { expiresIn: "2h" },
+    );
+
+    res.status(200).json({
+      message: " You signed in successfully",
+      token,
+      user: {
+        id: user.id,
+        first_name: user.first_name,
+        last_name: user.last_name,
+        username: user.username,
+        preferred_language: user.preferred_language,
+      },
+    });
+  } catch (error) {
     console.error(error);
     res.status(500).json({
       message: "Server error",
